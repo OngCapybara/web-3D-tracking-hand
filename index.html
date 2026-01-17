@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Ong's Colorful Particles</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+    <div id="ui">
+        <h3 style="margin-top:0; color:#00ffcc">✨ Ong's Magic Particles</h3>
+        <div id="status" style="color:yellow; margin-bottom:10px">Loading AI...</div>
+        
+        <div id="g-open" class="gesture-item" style="color: #00ffff">
+            <span class="gesture-icon">🖐️</span> OPEN: <b>GALAXY</b>
+        </div>
+        <div id="g-donut" class="gesture-item" style="color: #00ff00">
+            <span class="gesture-icon">👌</span> OK SIGN: <b>DONUT</b>
+        </div>
+        <div id="g-heart" class="gesture-item" style="color: #ff0066">
+            <span class="gesture-icon">🫰</span> MINI HEART: <b>LOVE</b>
+        </div>
+        <div id="g-rock" class="gesture-item" style="color: #ffcc00">
+            <span class="gesture-icon">🤘</span> METAL: <b>"ONG"</b>
+        </div>
+        <div id="g-fist" class="gesture-item" style="color: #ff4400">
+            <span class="gesture-icon">✊</span> FIST: <b>BOX</b>
+        </div>
+    </div>
+
+    <video id="input_video"></video>
+    <canvas id="debug_canvas" width="320" height="240"></canvas>
+
+    <script type="module">
+        import * as THREE from 'https://unpkg.com/three@0.160.0/build/three.module.js';
+
+        // --- 1. SETUP THREE.JS ---
+        const scene = new THREE.Scene();
+        // Fog hitam biar depth-nya dapet
+        scene.fog = new THREE.FogExp2(0x000000, 0.015);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 60;
+
+        const renderer = new THREE.WebGLRenderer({alpha: true, antialias: true});
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // --- PARTICLE SYSTEM ---
+        const PARTICLE_COUNT = 10000;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(PARTICLE_COUNT * 3);
+        const colors = new Float32Array(PARTICLE_COUNT * 3);
+        const targets = new Float32Array(PARTICLE_COUNT * 3);
+        const targetColors = new Float32Array(PARTICLE_COUNT * 3); // Buat transisi warna
+
+        // Init Posisi Awal
+        for (let i = 0; i < PARTICLE_COUNT; i++) {
+            positions[i*3] = (Math.random()-0.5)*100;
+            positions[i*3+1] = (Math.random()-0.5)*100;
+            positions[i*3+2] = (Math.random()-0.5)*100;
+            
+            // Warna awal putih
+            colors[i*3] = 1; colors[i*3+1] = 1; colors[i*3+2] = 1;
+            targetColors[i*3] = 1; targetColors[i*3+1] = 1; targetColors[i*3+2] = 1;
+        }
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+        const material = new THREE.PointsMaterial({
+            size: 0.6, vertexColors: true, blending: THREE.AdditiveBlending,
+            transparent: true, opacity: 0.9
+        });
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        // --- WARNA PALETTE ---
+        function applyColor(type) {
+            let c1, c2;
+            
+            if (type === 'GALAXY') {
+                c1 = new THREE.Color(0x00ffff); // Cyan
+                c2 = new THREE.Color(0x9900ff); // Ungu
+            } else if (type === 'DONUT') {
+                c1 = new THREE.Color(0x00ff00); // Hijau Neon
+                c2 = new THREE.Color(0x0055ff); // Biru
+            } else if (type === 'HEART') {
+                c1 = new THREE.Color(0xff0000); // Merah
+                c2 = new THREE.Color(0xff66cc); // Pink
+            } else if (type === 'NAME') {
+                c1 = new THREE.Color(0xffd700); // Emas
+                c2 = new THREE.Color(0xffffff); // Putih
+            } else if (type === 'BOX') {
+                c1 = new THREE.Color(0xff4500); // Oranye Merah
+                c2 = new THREE.Color(0xff8800); // Dark Orange
+            }
+
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                const mix = Math.random();
+                targetColors[i*3] = c1.r * mix + c2.r * (1-mix);
+                targetColors[i*3+1] = c1.g * mix + c2.g * (1-mix);
+                targetColors[i*3+2] = c1.b * mix + c2.b * (1-mix);
+            }
+        }
+
+        // --- SHAPE LOGIC ---
+        let currentShape = 'GALAXY';
+        applyColor('GALAXY'); // Warna awal
+
+        function updateTargets(shape) {
+            if (currentShape === shape) return;
+            currentShape = shape;
+
+            // Update UI
+            document.querySelectorAll('.gesture-item').forEach(d => d.classList.remove('active'));
+            if(shape === 'GALAXY') document.getElementById('g-open').classList.add('active');
+            if(shape === 'DONUT') document.getElementById('g-donut').classList.add('active');
+            if(shape === 'HEART') document.getElementById('g-heart').classList.add('active');
+            if(shape === 'NAME') document.getElementById('g-rock').classList.add('active');
+            if(shape === 'BOX') document.getElementById('g-fist').classList.add('active');
+
+            // Ganti Target Warna
+            applyColor(shape);
+
+            // Hitung Posisi Target Baru
+            for (let i = 0; i < PARTICLE_COUNT; i++) {
+                let x, y, z;
+                
+                if (shape === 'HEART') {
+                    let t = Math.random() * Math.PI * 2;
+                    let hx = 16 * Math.pow(Math.sin(t), 3);
+                    let hy = 13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t);
+                    x = hx * 1.5;
+                    y = hy * 1.5;
+                    z = (Math.random() - 0.5) * 10;
+
+                } else if (shape === 'DONUT') {
+                    const u = Math.random() * Math.PI * 2;
+                    const v = Math.random() * Math.PI * 2;
+                    const R = 20; const r = 6; 
+                    x = (R + r * Math.cos(v)) * Math.cos(u);
+                    y = (R + r * Math.cos(v)) * Math.sin(u);
+                    z = r * Math.sin(v);
+
+                } else if (shape === 'NAME') {
+                    // Tulisan "ONG"
+                    const groupSize = PARTICLE_COUNT / 3;
+                    const group = Math.floor(i / groupSize);
+                    const prog = (i % groupSize) / groupSize;
+                    z = (Math.random() - 0.5) * 5;
+
+                    if (group === 0) { // O
+                        const angle = prog * Math.PI * 2;
+                        x = Math.cos(angle) * 12 - 25;
+                        y = Math.sin(angle) * 12;
+                    } else if (group === 1) { // N
+                        x = (Math.random() - 0.5) * 4;
+                        if (prog < 0.33) { x = -6; y = (prog/0.33 * 24) - 12; }
+                        else if (prog < 0.66) { x = -6 + ((prog-0.33)/0.33 * 12); y = 12 - ((prog-0.33)/0.33 * 24); }
+                        else { x = 6; y = ((prog-0.66)/0.33 * 24) - 12; }
+                    } else { // G
+                        const angle = prog * (Math.PI * 1.8) + 0.2;
+                        if (prog > 0.8) { x = 25 + 5; y = -2; }
+                        else { x = Math.cos(angle) * 12 + 25; y = Math.sin(angle) * 12; }
+                    }
+
+                } else if (shape === 'BOX') {
+                    x = (Math.random() - 0.5) * 35;
+                    y = (Math.random() - 0.5) * 35;
+                    z = (Math.random() - 0.5) * 35;
+
+                } else { // GALAXY
+                    const angle = Math.random() * Math.PI * 2;
+                    const r = Math.random() * 60;
+                    x = Math.cos(angle) * r;
+                    z = Math.sin(angle) * r;
+                    y = (Math.random()-0.5) * (10 + r*0.2); // Makin luar makin tebal
+                    
+                    // Twist spiral
+                    const twist = r * 0.1;
+                    const tx = x * Math.cos(twist) - z * Math.sin(twist);
+                    const tz = x * Math.sin(twist) + z * Math.cos(twist);
+                    x = tx; z = tz;
+                }
+                
+                targets[i*3] = x;
+                targets[i*3+1] = y;
+                targets[i*3+2] = z;
+            }
+        }
+        updateTargets('GALAXY');
+
+        // --- 2. GESTURE RECOGNITION (Brain) ---
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('debug_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+
+        function detectGesture(lm) {
+            const isFingerDown = (tip, pip) => lm[tip].y > lm[pip].y;
+            
+            const indexUp = lm[8].y < lm[6].y;
+            const middleUp = lm[12].y < lm[10].y;
+            const ringUp = lm[16].y < lm[14].y;
+            const pinkyUp = lm[20].y < lm[18].y;
+            
+            // Jarak Pinch (Jempol & Telunjuk)
+            const pinchDist = Math.sqrt(Math.pow(lm[4].x - lm[8].x, 2) + Math.pow(lm[4].y - lm[8].y, 2));
+            const isPinch = pinchDist < 0.08;
+
+            // LOGIKA GESTURE:
+
+            // 1. Metal (🤘) -> Index & Pinky UP, others DOWN
+            if (indexUp && pinkyUp && !middleUp && !ringUp) return 'NAME';
+
+            // 2. OK Sign (👌) -> Pinch YES, sisanya TEGAK (UP) -> DONUT
+            // (Minimal 2 jari lain tegak biar beda sama mini heart)
+            if (isPinch && (middleUp || ringUp)) return 'DONUT';
+
+            // 3. Mini Heart (🫰) -> Pinch YES, sisanya LIPAT (DOWN) -> HEART
+            if (isPinch && !middleUp && !ringUp && !pinkyUp) return 'HEART';
+
+            // 4. Fist (✊) -> Semua jari DOWN
+            if (!indexUp && !middleUp && !ringUp && !pinkyUp) return 'BOX';
+
+            // 5. Default -> OPEN
+            return 'GALAXY';
+        }
+
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+            
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                drawConnectors(canvasCtx, lm, HAND_CONNECTIONS, {color: '#00ffcc', lineWidth: 2});
+                drawLandmarks(canvasCtx, lm, {color: '#ff0055', lineWidth: 1});
+
+                const gesture = detectGesture(lm);
+                updateTargets(gesture);
+
+                document.getElementById('status').innerText = "System Active";
+                document.getElementById('status').style.color = "#00ff00";
+            }
+            canvasCtx.restore();
+        }
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+        hands.onResults(onResults);
+
+        const cameraFeed = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 320, height: 240
+        });
+        cameraFeed.start();
+
+        // --- 3. ANIMATION LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+            
+            const pos = geometry.attributes.position.array;
+            const col = geometry.attributes.color.array;
+
+            for(let i=0; i < PARTICLE_COUNT * 3; i++) {
+                // Lerp Posisi (Gerak Halus)
+                pos[i] += (targets[i] - pos[i]) * 0.08;
+
+                // Lerp Warna (Transisi Halus)
+                col[i] += (targetColors[i] - col[i]) * 0.05;
+            }
+            
+            geometry.attributes.position.needsUpdate = true;
+            geometry.attributes.color.needsUpdate = true;
+            
+            // Rotasi Unik per Bentuk
+            if (currentShape === 'NAME') {
+                 // Kalau teks, goyang dikit aja biar kebaca
+                scene.rotation.y = Math.sin(Date.now()*0.001) * 0.2;
+                scene.rotation.x = 0;
+            } else if (currentShape === 'DONUT') {
+                scene.rotation.x += 0.01; // Donat muter kayak roda
+                scene.rotation.y += 0.005;
+            } else {
+                scene.rotation.y += 0.002; // Default spin
+                scene.rotation.x += (0 - scene.rotation.x) * 0.05; // Reset tilt
+            }
+
+            renderer.render(scene, camera);
+        }
+        animate();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
